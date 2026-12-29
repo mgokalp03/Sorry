@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>I am sorry</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#000; color:#f4eef0; font-family:Menlo,Consolas,"Courier New",monospace;
+         min-height:100vh; display:flex; flex-direction:column; align-items:center; text-align:center;
+         padding:12px; overflow-x:hidden; }
+  #sky { position:fixed; inset:0; width:100%; height:100%; z-index:-1; }
+  #rose { width:min(94vw,62vh,560px); aspect-ratio:1; }
+  pre { font-family:inherit; line-height:1.15; }
+  #sorry { font-weight:bold; background:linear-gradient(90deg,#ff2d55,#ff4fd8,#a66bff,#ffb300); -webkit-background-clip:text; background-clip:text; color:transparent; font-size:min(1.8vw,12px); min-height:6em; }
+  #ask { color:#ffd23f; text-shadow:0 0 10px #ff8a00; font-size:clamp(15px,4.5vw,22px); margin:14px 0; min-height:1.4em; }
+  #buttons { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:20px;
+             visibility:hidden; padding-bottom:30px; }
+  button { background:#000; border:0; font-family:inherit; font-size:16px; cursor:pointer; color:#ff4fd8; }
+  #yes { color:#2dff8f; text-shadow:0 0 10px #00d66b; transition:font-size .25s; }
+  button:hover { color:#fff; }
+  button:focus-visible { outline:1px dashed #fff; }
+  #intro { position:fixed; inset:0; z-index:5; background:#000; display:flex; flex-direction:column;
+           align-items:center; justify-content:center; gap:28px; }
+  #intro p { color:#ffd23f; font-size:clamp(18px,6vw,30px); text-shadow:0 0 12px #ff8a00; }
+  #ready { color:#ff4fd8; font-size:clamp(16px,5vw,24px); }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<div id="intro">
+  <p>are you ready?</p>
+  <button id="ready"><pre>+---------------+
+|  I'm ready &lt;3 |
++---------------+</pre></button>
+</div>
+<canvas id="rose" role="img" aria-label="ASCII rose bouquet blooming"></canvas>
+<pre id="sorry" aria-label="I am soo sorry"></pre>
+<div id="ask" aria-live="polite"></div>
+<div id="buttons">
+  <button id="yes" aria-label="Yes"><pre>+-------+
+|  YES  |
++-------+</pre></button>
+  <button id="no" aria-label="No"><pre id="noText"></pre></button>
+</div>
+
+
+<audio id="backgroundAudio" autoplay preload="auto">
+  <source src="La petite fille de la mer - Remastered_spotdown.org.mp3" type="audio/mpeg">
+</audio>
+
+<script>
+const $ = id => document.getElementById(id);
+const rose = $('rose'), g = rose.getContext('2d');
+const sky = $('sky'), s = sky.getContext('2d');
+const S = 600, CW = 4, CH = 5;
+rose.width = rose.height = S;
+
+const ease = t => t < 0 ? 0 : t > 1 ? 1 : 1 - Math.pow(1 - t, 3);
+const TAU = Math.PI * 2, COLS = S / CW, ROWS = S / CH;
+const hues = [350, 334, 5, 318, 350, 18, 342];
+
+// rose heads spread over a dome: [tilt from top, angle around]
+const heads = [[0, 0]];
+for (let i = 0; i < 6; i++) heads.push([.68, i / 6 * TAU]);
+for (let i = 0; i < 11; i++) heads.push([1.3, i / 11 * TAU + .3]);
+const roses = heads.map(([p, th], k) => {
+  const n = [Math.sin(p) * Math.cos(th), Math.cos(p), Math.sin(p) * Math.sin(th)];
+  const u = [Math.cos(p) * Math.cos(th), -Math.sin(p), Math.cos(p) * Math.sin(th)];
+  const v = [-Math.sin(th), 0, Math.cos(th)];
+  return {n, u, v, c: [n[0] * .6, n[1] * .6 + .04, n[2] * .6], hue: hues[k % 7], k};
+});
+// one rose: cupped petals, tight in the middle and wide outside
+// [petal count, tip radius, tip height, arc width]
+const petals = [];
+[[2,.16,1,3.6],[3,.32,.96,2.7],[3,.5,.88,2.5],[4,.72,.72,2],[5,.92,.52,1.6],[5,1.12,.3,1.55]]
+.forEach(([count, rt, ht, arc], layer) => {
+  for (let j = 0; j < count; j++) {
+    const mid = j / count * TAU + layer * 2.4;
+    const steps = Math.ceil(arc * rt * 19) + 3;
+    for (let s = .04; s <= 1; s += .062) for (let m = 0; m <= steps; m++) {
+      const w = m / steps * 2 - 1;
+      const top = s * (1 - .2 * w * w * w * w);          // rounded petal tip
+      const curl = layer > 2 ? Math.max(0, top - .75) : 0;
+      const r = rt * Math.sin(top * 1.5) + curl * .5 + w * .035;
+      const z = ht * Math.pow(top, 1.5) - curl * .5;
+      const a = mid + w * arc / 2;
+      const rim = s > .9;
+      const tone = layer == 5 ? (rim ? 34 : 9 + 20 * s) : rim ? 68 - layer : 13 + 36 * s * s + layer * 2 - (Math.abs(w) > .86 ? -9 : 0);
+      petals.push([a, r, z, tone, rim ? '@' : s < .4 ? ':' : s < .65 ? '*' : '#']);
+    }
+  }
+});
+
+// static parts: wrapping paper, ribbon and leaves
+const solid = [];
+for (let y = -.92; y < .14; y += .016) {
+  const half = y > -.6 ? .13 + .7 * Math.pow((y + .6) / .74, .8) : .13 + (-.6 - y) * .45;
+  const m = Math.ceil(half * 420);
+  for (let j = 0; j < m; j++) {
+    const a = j / m * TAU, fold = Math.sin(a * 14) * .5 + .5;
+    if (y > .05 + .09 * Math.abs(Math.sin(a * 5))) continue;
+    const rr = half * (1 + .06 * fold);
+    const ribbon = Math.abs(y + .6) < .04;
+    solid.push([rr * Math.cos(a), y, rr * Math.sin(a),
+      ribbon ? '=' : ':;|!'[Math.floor(a * 20) % 4],
+      ribbon ? '#ffd23f' : `hsl(${285 + 45 * Math.sin(a * 2)},95%,${55 + fold * 35}%)`,
+      `hsl(${285 + 45 * Math.sin(a * 2)},70%,${16 + fold * 20}%)`]);
+  }
+}
+for (let i = 0; i < 12; i++) {
+  const a = i / 12 * TAU + .1;
+  for (let l = 0; l < 1; l += .04) for (let w = -1; w <= 1; w += .12) {
+    const r = .68 + l * .3, side = w * .12 * Math.sin(l * Math.PI);
+    solid.push([Math.cos(a) * r - Math.sin(a) * side, .1 + l * .12, Math.sin(a) * r + Math.cos(a) * side,
+      Math.abs(w) < .1 ? '-' : '&', `hsl(${135 + i % 3 * 8},85%,${Math.abs(w) < .1 ? 68 : 30 + l * 20}%)`]);
+  }
+}
+
+const depth = new Float32Array(COLS * ROWS), glyph = new Array(COLS * ROWS),
+      tint = new Array(COLS * ROWS), back = new Array(COLS * ROWS);
+
+const shades = {};
+for (const hue of hues) shades[hue] = Array.from({length: 101}, (_, l) => `hsl(${hue},100%,${l}%)`);
+
+const cache = [];
+function drawBouquet(t) {
+  const spin = t - 5.2;
+  const yaw = spin <= 0 ? 0 : spin < 2 ? .2 * spin * spin : .8 + .8 * (spin - 2);
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), ct = Math.cos(.5), st = Math.sin(.5);
+  depth.fill(-9); glyph.fill(null);
+
+  // rotate, tilt, project, keep the nearest point of each cell
+  function plot(x, y, z, ch, color, bg) {
+    const x1 = x * cy + z * sy, z1 = z * cy - x * sy;
+    const y2 = y * ct - z1 * st, z2 = z1 * ct + y * st;
+    const p = 3.5 / (3.5 - z2);
+    const col = Math.floor((S / 2 + x1 * p * 250) / CW), row = Math.floor((S / 2 - y2 * p * 250) / CH);
+    if (col < 0 || row < 0 || col >= COLS || row >= ROWS) return;
+    const i = row * COLS + col;
+    if (z2 <= depth[i]) return;
+    depth[i] = z2; glyph[i] = ch; tint[i] = color; back[i] = bg;
+  }
+
+  const rise = ease((t - 3.2) / 1.4);
+
+  // stems grow from the bottom up, with a closed bud riding on each tip
+  const grow = Math.min(1, t / 2);
+  if (grow > 0) for (const {n, c, hue, k} of roses) {
+    let tip;
+    for (let m = 0; m <= 70 * grow; m++) {
+      const q = m / 70, p = 1 - q;
+      const at = (i, low, mid) => p * p * low + 2 * p * q * mid + q * q * c[i];
+      tip = [at(0, n[0] * .08, n[0] * .02), at(1, -.92, -.4), at(2, n[2] * .08, n[2] * .02)];
+      const color = `hsl(${125 + k % 4 * 9},80%,${28 + k % 3 * 9}%)`;
+      for (const dx of [-.008, .008]) plot(tip[0] + dx, tip[1], tip[2], '|', color, null);
+      if (m % 22 === 11) for (let l = 1; l < 7; l++)          // little side leaves
+        plot(tip[0] + (k % 2 ? l : -l) * .014, tip[1] + l * .006, tip[2], '&', color, null);
+    }
+    if (t < 2 + (k % 6) * .25)
+      for (let x = -3; x <= 3; x++) for (let y = -3; y <= 4; y++)
+        if (x * x + y * y * .7 < 9)
+          plot(tip[0] + x * .013, tip[1] + y * .014, tip[2] + .02, '@', shades[hue][y > 1 ? 60 : 42], shades[hue][22]);
+  }
+  for (const [x, y, z, ch, color, bg] of solid)
+    if (y < -.92 + rise * 1.3) plot(x, y, z, ch, color, bg);
+
+  for (const {n, u, v, c, hue, k} of roses) {
+    const open = ease((t - 2 - (k % 6) * .25) / 1.8);
+    if (!open || (n[2] * cy - n[0] * sy) * ct + n[1] * st < -.3) continue;
+    // light stays fixed while the bouquet turns
+    const lit = Math.max(0, (n[2] * cy - n[0] * sy) * .5 + n[1] * .5 - (n[0] * cy + n[2] * sy) * .4);
+    const R = .235 * (.4 + .6 * open);
+    // once fully open the shape never changes, so build it only once
+    let pts = cache[k];
+    if (!pts || open < 1) {
+      const twist = (1 - open) * 2 + k * 1.3, spread = R * (.45 + .55 * open);
+      pts = petals.map(([a, r, z, tone, ch]) => {
+        const du = Math.cos(a + twist) * r * spread, dv = Math.sin(a + twist) * r * spread;
+        const hh = R * z * (1.5 - .7 * open);
+        return [c[0] + u[0] * du + v[0] * dv + n[0] * hh,
+                c[1] + u[1] * du + v[1] * dv + n[1] * hh,
+                c[2] + u[2] * du + v[2] * dv + n[2] * hh, tone, ch];
+      });
+      if (open === 1) cache[k] = pts;
+    }
+    for (const [x, y, z, tone, ch] of pts) {
+      const l = Math.min(92, tone + lit * 14) | 0;
+      plot(x, y, z, ch, shades[hue][l], shades[hue][l * .6 | 0]);
+    }
+  }
+
+  g.clearRect(0, 0, S, S);
+  g.font = 'bold 7px Menlo,Consolas,monospace';
+  for (let i = 0; i < glyph.length; i++) {
+    if (!glyph[i]) continue;
+    const x = i % COLS * CW, y = Math.floor(i / COLS) * CH;
+    if (back[i]) { g.fillStyle = back[i]; g.fillRect(x, y, CW, CH); }
+    g.fillStyle = tint[i]; g.fillText(glyph[i], x, y + CH);
+  }
+}
+
+let stars = [];
+function makeStars() {
+  sky.width = innerWidth; sky.height = innerHeight;
+  stars = Array.from({length: Math.floor(innerWidth * innerHeight / 3500)}, () =>
+    ({x: Math.random() * sky.width, y: Math.random() * sky.height, p: Math.random() * 7}));
+}
+makeStars();
+addEventListener('resize', () => { makeStars(); resizeYes(); });
+
+let happy = false;
+
+// flat ASCII roses for the background, drawn once per color and then reused
+const sprites = [350, 334, 5, 318, 18].map(hue => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 160;
+  const p = c.getContext('2d');
+  p.font = 'bold 8px monospace';
+  for (let y = 4; y < 160; y += 7) for (let x = 2; x < 160; x += 5) {
+    const dx = x - 80, dy = y - 80, a = Math.atan2(dy, dx);
+    const q = Math.hypot(dx, dy) / (72 + 5 * Math.sin(a * 5));
+    if (q > 1) continue;
+    const turn = Math.pow(q, .8) * 3.4 - a / (Math.PI * 2), f = turn - Math.floor(turn);
+    const lip = f > .75 || q > .92;
+    p.fillStyle = `hsl(${hue},100%,${lip ? 66 : 20 + f * 36}%)`;
+    p.fillText(lip ? '@' : f < .25 ? ':' : f < .5 ? '*' : '#', x, y);
+  }
+  return c;
+});
+const garden = [];
+function drawGarden(t) {
+  const max = Math.min(60, Math.floor(sky.width * sky.height / 9000));
+  if (garden.length < max) for (let i = 0; i < 2; i++)
+    garden.push({x: Math.random(), y: Math.random(), size: 50 + Math.random() * 90,
+                 turn: Math.random() * 7, born: t, img: sprites[garden.length % sprites.length]});
+  for (const r of garden) {
+    const open = Math.min(1, (t - r.born) / 1.5), size = r.size * (1 - Math.pow(1 - open, 3));
+    s.save();
+    s.translate(r.x * sky.width, r.y * sky.height);
+    s.rotate(r.turn + (1 - open) * 2);
+    s.drawImage(r.img, -size / 2, -size / 2, size, size);
+    s.restore();
+  }
+}
+
+function drawSky(t) {
+  s.clearRect(0, 0, sky.width, sky.height);
+  if (happy) drawGarden(t);
+  if (happy) for (const id of ['sorry', 'ask']) {
+    const b = $(id).getBoundingClientRect();
+    s.clearRect(b.left - 14, b.top - 10, b.width + 28, b.height + 20);
+  }
+  s.font = '11px monospace';
+  const boxes = happy ? ['sorry', 'ask'].map(id => $(id).getBoundingClientRect()) : [];
+  for (const st of stars) {
+    const b = Math.sin(t * 2 + st.p * 3) * .5 + .5;
+    s.fillStyle = happy ? `rgba(255,90,120,${.3 + b * .7})` : `hsla(${st.p * 51},100%,75%,${.25 + b * .75})`;
+    if (happy) { st.y -= .8; if (st.y < 0) st.y = sky.height; }
+    if (boxes.some(r => st.x > r.left - 18 && st.x < r.right + 8 && st.y > r.top - 8 && st.y < r.bottom + 14)) continue;
+    s.fillText(happy ? '<3' : b > .92 ? '+' : st.p > 6 ? '*' : '.', st.x, st.y);
+  }
+}
+
+// ASCII banner
+const font = {
+  I:['###',' # ',' # ',' # ','###'], A:[' ### ','#   #','#####','#   #','#   #'],
+  M:['#   #','## ##','# # #','#   #','#   #'], S:[' ####','#    ',' ### ','    #','#### '],
+  O:[' ### ','#   #','#   #','#   #',' ### '], R:['#### ','#   #','#### ','#  # ','#   #'],
+  Y:['#   #',' # # ','  #  ','  #  ','  #  '], ' ':['  ','  ','  ','  ','  ']
+};
+const banner = [0,1,2,3,4].map(r => [...'I AM SOO SORRY'].map(c => font[c][r]).join(' '));
+
+const wait = ms => new Promise(done => setTimeout(done, ms));
+async function story() {
+  await wait(5200);
+  const w = banner[0].length;
+  for (let n = 1; n <= w; n++) {
+    $('sorry').textContent = banner.map(l => l.slice(0, n).padEnd(w)).join('\n');
+    await wait(30);
+  }
+  for (const c of 'will you forgive me?') { $('ask').textContent += c; await wait(80); }
+  $('buttons').style.visibility = 'visible';
+}
+
+const pleas = ['NO','are you sure?','really sure??','pls think again','i will cry :(','last chance...','just press YES <3'];
+let count = 0;
+function box(text) {
+  const line = '+' + '-'.repeat(text.length + 4) + '+';
+  return `${line}\n|  ${text}  |\n${line}`;
+}
+function resizeYes() {
+  const max = Math.min(innerWidth * .9 / 5.6, 160);
+  $('yes').style.fontSize = Math.min(16 * Math.pow(1.4, count), max) + 'px';
+}
+$('noText').textContent = box('NO');
+$('no').onclick = () => {
+  count++;
+  $('noText').textContent = box(pleas[Math.min(count, pleas.length - 1)]);
+  resizeYes();
+};
+$('yes').onclick = () => {
+  happy = true;
+  $('ask').textContent = 'thank you, i love you <3';
+  $('buttons').style.display = 'none';
+  scrollTo({top: 0, behavior: 'smooth'});
+};
+
+let start = Infinity; // waits for the ready button
+let last = 0;
+function loop(now) {
+  if (now - last > 60) {
+    last = now;
+    const t = (now - start) / 1000;
+    drawSky(t);
+    drawBouquet(t);
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+$('backgroundAudio').play().catch(() => {});
+$('ready').onclick = () => {
+  $('intro').style.display = 'none';
+  start = performance.now();
+  story();
+  $('backgroundAudio').play().catch(() => {});
+};
+</script>
+</body>
+</html>
